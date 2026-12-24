@@ -2,8 +2,8 @@ import { GuitarDB } from './db.js';
 
 const STATUS_LABELS = {
   learned: 'Вивчив',
-  learning: 'Вчу',
-  review: 'Повторити',
+  learning: 'Хочу вивчити',
+  review: 'Інше',
 };
 
 const state = {
