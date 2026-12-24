@@ -1,4 +1,4 @@
-const CACHE_NAME = 'struna-shell-v2';
+const CACHE_NAME = 'struna-shell-v3';
 const APP_SHELL = [
   './',
   './index.html',
@@ -40,26 +40,22 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) {
-    // External resources (like Google Fonts): network first with cache fallback
     event.respondWith(
       fetch(request).catch(() => caches.match(request))
     );
     return;
   }
 
-  // App shell: stale-while-revalidate so updates arrive cleanly while working offline
+  // Network-first so updates appear on first open when online; cache fallback when offline
   event.respondWith(
-    caches.match(request).then((cached) => {
-      const fetchPromise = fetch(request)
-        .then((response) => {
-          if (response && response.ok) {
-            const clone = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
-          }
-          return response;
-        })
-        .catch(() => cached);
-      return cached || fetchPromise;
-    })
+    fetch(request, { cache: 'no-cache' })
+      .then((response) => {
+        if (response && response.ok) {
+          const clone = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+        }
+        return response;
+      })
+      .catch(() => caches.match(request))
   );
 });

@@ -938,16 +938,25 @@ document.addEventListener('keydown', (event) => {
 // Service Worker Registration
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
+
+  let refreshing = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (refreshing) return;
+    refreshing = true;
+    window.location.reload();
+  });
+
   window.addEventListener('load', () => {
     navigator.serviceWorker
-      .register('./sw.js')
+      .register('./sw.js', { updateViaCache: 'none' })
       .then((reg) => {
+        reg.update().catch(() => {});
         reg.addEventListener('updatefound', () => {
           const worker = reg.installing;
           if (!worker) return;
           worker.addEventListener('statechange', () => {
             if (worker.state === 'installed' && navigator.serviceWorker.controller) {
-              showToast('Доступне оновлення — перезапусти додаток', 4000);
+              showToast('Оновлення завантажено...', 2000);
             }
           });
         });
