@@ -7,6 +7,14 @@
 const DB_NAME = 'struna_guitar_log_db';
 const DB_VERSION = 1;
 
+export const DEFAULT_STATUSES = [
+  { id: 'learned', label: 'Вивчив', color: 'green' },
+  { id: 'learning', label: 'Хочу вивчити', color: 'amber' },
+  { id: 'review', label: 'Інше', color: 'coral' },
+];
+
+export const STATUS_COLORS = ['green', 'amber', 'coral', 'sky', 'sand', 'rose'];
+
 let dbPromise = null;
 
 function openDB() {
@@ -124,6 +132,48 @@ export const GuitarDB = {
     const db = await openDB();
     const store = db.transaction('meta', 'readwrite').objectStore('meta');
     await reqToPromise(store.put({ key, value }));
+  },
+
+  async getStatuses() {
+    const saved = await this.getMeta('statuses');
+    if (Array.isArray(saved) && saved.length > 0) {
+      return saved
+        .filter((s) => s && s.id && s.label)
+        .map((s) => ({
+          id: String(s.id),
+          label: String(s.label).trim(),
+          color: STATUS_COLORS.includes(s.color) ? s.color : 'amber',
+        }));
+    }
+    return DEFAULT_STATUSES.map((s) => ({ ...s }));
+  },
+
+  async saveStatuses(statuses) {
+    const clean = (Array.isArray(statuses) ? statuses : [])
+      .filter((s) => s && s.id && String(s.label || '').trim())
+      .map((s) => ({
+        id: String(s.id),
+        label: String(s.label).trim(),
+        color: STATUS_COLORS.includes(s.color) ? s.color : 'amber',
+      }));
+    if (clean.length === 0) {
+      throw new Error('Потрібно залишити хоча б один статус.');
+    }
+    await this.setMeta('statuses', clean);
+    return clean;
+  },
+
+  async reassignSongsStatus(fromStatusId, toStatusId) {
+    const songs = await this.getAllSongs();
+    const affected = songs.filter((s) => s.status === fromStatusId);
+    if (affected.length === 0) return 0;
+    await tx(['songs'], 'readwrite', (t) => {
+      const store = t.objectStore('songs');
+      affected.forEach((song) => {
+        store.put({ ...song, status: toStatusId, updatedAt: Date.now() });
+      });
+    });
+    return affected.length;
   },
 
   async getAllSongs() {
@@ -288,10 +338,13 @@ export const GuitarDB = {
       });
     }
 
+    const statuses = await this.getStatuses();
+
     return {
       app: 'struna-guitar-log',
       schemaVersion: DB_VERSION,
       exportedAt: new Date().toISOString(),
+      statuses,
       songs,
       audio: encodedAudio,
     };
@@ -319,6 +372,25 @@ export const GuitarDB = {
         createdAt: item.createdAt || Date.now(),
         blob,
       });
+    }
+
+    if (Array.isArray(payload.statuses) && payload.statuses.length > 0) {
+      if (mode === 'replace') {
+        await this.saveStatuses(payload.statuses);
+      } else {
+        const current = await this.getStatuses();
+        const byId = new Map(current.map((s) => [s.id, s]));
+        payload.statuses.forEach((s) => {
+          if (s && s.id && s.label && !byId.has(s.id)) {
+            byId.set(s.id, {
+              id: String(s.id),
+              label: String(s.label).trim(),
+              color: STATUS_COLORS.includes(s.color) ? s.color : 'amber',
+            });
+          }
+        });
+        await this.saveStatuses(Array.from(byId.values()));
+      }
     }
 
     await tx(['songs', 'audio'], 'readwrite', (t) => {

@@ -1,16 +1,15 @@
-import { GuitarDB } from './db.js';
-
-const STATUS_LABELS = {
-  learned: 'Вивчив',
-  learning: 'Хочу вивчити',
-  review: 'Інше',
-};
+import { GuitarDB, STATUS_COLORS } from './db.js';
 
 const state = {
   songs: [],
+  statuses: [],
   audioBySong: new Map(), // songId -> audio[]
   filter: 'all',
   search: '',
+
+  // Status Manager
+  newStatusColor: 'sky',
+  pendingDeleteStatusId: null,
 
   // Editing song modal
   editingSongId: null,
@@ -35,11 +34,7 @@ const els = {
   songCountLabel: document.getElementById('songCountLabel'),
   searchInput: document.getElementById('searchInput'),
   clearSearchBtn: document.getElementById('clearSearchBtn'),
-  filterChips: Array.from(document.querySelectorAll('.filter-chip')),
-  countAll: document.getElementById('countAll'),
-  countLearned: document.getElementById('countLearned'),
-  countLearning: document.getElementById('countLearning'),
-  countReview: document.getElementById('countReview'),
+  filterRow: document.getElementById('filterRow'),
 
   songList: document.getElementById('songList'),
   emptyState: document.getElementById('emptyState'),
@@ -94,12 +89,26 @@ const els = {
   openBackupBtn: document.getElementById('openBackupBtn'),
   backupModal: document.getElementById('backupModal'),
   closeBackupModalBtn: document.getElementById('closeBackupModalBtn'),
+  openStatusesFromBackupBtn: document.getElementById('openStatusesFromBackupBtn'),
   statSongs: document.getElementById('statSongs'),
   statAudio: document.getElementById('statAudio'),
   statStorage: document.getElementById('statStorage'),
   storageStatusText: document.getElementById('storageStatusText'),
   exportBackupBtn: document.getElementById('exportBackupBtn'),
   importBackupInput: document.getElementById('importBackupInput'),
+
+  // Status Manager modal
+  statusModal: document.getElementById('statusModal'),
+  closeStatusModalBtn: document.getElementById('closeStatusModalBtn'),
+  statusManagerList: document.getElementById('statusManagerList'),
+  reassignBox: document.getElementById('reassignBox'),
+  reassignText: document.getElementById('reassignText'),
+  reassignTargetSelect: document.getElementById('reassignTargetSelect'),
+  confirmReassignDeleteBtn: document.getElementById('confirmReassignDeleteBtn'),
+  cancelReassignBtn: document.getElementById('cancelReassignBtn'),
+  newStatusInput: document.getElementById('newStatusInput'),
+  addStatusBtn: document.getElementById('addStatusBtn'),
+  newStatusColorPicker: document.getElementById('newStatusColorPicker'),
 
   toast: document.getElementById('toast'),
 };
@@ -173,11 +182,72 @@ const ICON_PLAY = '<svg viewBox="0 0 24 24" width="18" height="18" fill="current
 const ICON_PAUSE = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>';
 const ICON_MIC = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>';
 
+// Status Helpers
+function getStatusMeta(statusId) {
+  const found = state.statuses.find((s) => s.id === statusId);
+  if (found) return found;
+  return state.statuses[0] || { id: 'learned', label: 'Вивчив', color: 'green' };
+}
+
+function renderFilterRow() {
+  const total = state.songs.length;
+  const counts = new Map();
+  state.songs.forEach((s) => {
+    counts.set(s.status, (counts.get(s.status) || 0) + 1);
+  });
+
+  if (state.filter !== 'all' && !state.statuses.some((s) => s.id === state.filter)) {
+    state.filter = 'all';
+  }
+
+  const allChip = `
+    <button type="button" class="filter-chip ${state.filter === 'all' ? 'active' : ''}" data-filter="all" role="tab" aria-selected="${state.filter === 'all'}">
+      Усі <span class="chip-count">${total}</span>
+    </button>
+  `;
+
+  const statusChips = state.statuses
+    .map((st) => {
+      const active = state.filter === st.id;
+      const cnt = counts.get(st.id) || 0;
+      return `
+        <button type="button" class="filter-chip ${active ? 'active' : ''}" data-filter="${escapeHtml(st.id)}" role="tab" aria-selected="${active}">
+          ${escapeHtml(st.label)} <span class="chip-count">${cnt}</span>
+        </button>
+      `;
+    })
+    .join('');
+
+  const editChip = `
+    <button type="button" class="filter-chip filter-chip-edit" data-action="manage-statuses" aria-label="Керувати статусами" title="Додати або змінити статуси">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 20h9"/>
+        <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>
+      </svg>
+    </button>
+  `;
+
+  els.filterRow.innerHTML = allChip + statusChips + editChip;
+}
+
+function renderStatusSelect(selectedId) {
+  const validId = state.statuses.some((s) => s.id === selectedId)
+    ? selectedId
+    : state.statuses[0]?.id || 'learned';
+
+  els.songStatusSelect.innerHTML = state.statuses
+    .map(
+      (st) => `<option value="${escapeHtml(st.id)}" ${st.id === validId ? 'selected' : ''}>${escapeHtml(st.label)}</option>`
+    )
+    .join('');
+}
+
 // Data Loading
 async function reloadData() {
-  const [songs, allAudio] = await Promise.all([
+  const [songs, allAudio, statuses] = await Promise.all([
     GuitarDB.getAllSongs(),
     GuitarDB.getAllAudioMeta(),
+    GuitarDB.getStatuses(),
   ]);
 
   const map = new Map();
@@ -188,6 +258,7 @@ async function reloadData() {
 
   state.songs = songs;
   state.audioBySong = map;
+  state.statuses = statuses;
   renderAll();
 }
 
@@ -196,22 +267,15 @@ function getFilteredSongs() {
   return state.songs.filter((song) => {
     if (state.filter !== 'all' && song.status !== state.filter) return false;
     if (!q) return true;
-    const haystack = [song.title, song.artist, song.notes, song.tuning].join(' ').toLowerCase();
+    const statusLabel = getStatusMeta(song.status).label;
+    const haystack = [song.title, song.artist, song.notes, song.tuning, statusLabel].join(' ').toLowerCase();
     return haystack.includes(q);
   });
 }
 
 function renderAll() {
-  // Counts
   const total = state.songs.length;
-  const learned = state.songs.filter((s) => s.status === 'learned').length;
-  const learning = state.songs.filter((s) => s.status === 'learning').length;
-  const review = state.songs.filter((s) => s.status === 'review').length;
-
-  els.countAll.textContent = total;
-  els.countLearned.textContent = learned;
-  els.countLearning.textContent = learning;
-  els.countReview.textContent = review;
+  renderFilterRow();
   els.songCountLabel.textContent = total > 0 ? `${pluralizeSongs(total)} · локально на телефоні` : 'Твій гітарний репертуар';
 
   const filtered = getFilteredSongs();
@@ -238,7 +302,7 @@ function renderAll() {
       const audioItems = state.audioBySong.get(song.id) || [];
       const hasAudio = audioItems.length > 0;
       const isPlayingSong = state.playingSongId === song.id && !els.audioEngine.paused;
-      const statusLabel = STATUS_LABELS[song.status] || 'Вивчив';
+      const stMeta = getStatusMeta(song.status);
       const linkCount = Array.isArray(song.links) ? song.links.length : 0;
 
       const metaPills = [];
@@ -275,7 +339,7 @@ function renderAll() {
             </div>
             ${song.artist ? `<div class="card-artist">${escapeHtml(song.artist)}</div>` : ''}
             <div class="card-meta">
-              <span class="badge badge-${escapeHtml(song.status)}">${statusLabel}</span>
+              <span class="badge badge-color-${escapeHtml(stMeta.color)}">${escapeHtml(stMeta.label)}</span>
               ${metaPills.join('')}
             </div>
           </div>
@@ -412,7 +476,7 @@ async function openSongModal(songId = null) {
     els.songModalHeading.textContent = 'Редагувати пісню';
     els.songTitleInput.value = song.title || '';
     els.songArtistInput.value = song.artist || '';
-    els.songStatusSelect.value = song.status || 'learned';
+    renderStatusSelect(song.status);
     els.songTuningInput.value = song.tuning || 'Standard';
     els.songCapoInput.value = song.capo || '';
     els.songBpmInput.value = song.bpm || '';
@@ -427,7 +491,8 @@ async function openSongModal(songId = null) {
     els.songModalHeading.textContent = 'Нова пісня';
     els.songTitleInput.value = '';
     els.songArtistInput.value = '';
-    els.songStatusSelect.value = 'learned';
+    const defaultStatus = state.filter !== 'all' ? state.filter : state.statuses[0]?.id || 'learned';
+    renderStatusSelect(defaultStatus);
     els.songTuningInput.value = 'Standard';
     els.songCapoInput.value = '';
     els.songBpmInput.value = '';
@@ -801,6 +866,105 @@ async function handleImportBackup(event) {
   }
 }
 
+// Status Manager Modal
+function renderNewStatusColorPicker() {
+  els.newStatusColorPicker.innerHTML = STATUS_COLORS.map(
+    (c) => `
+      <button
+        type="button"
+        class="color-choice dot-${c} ${state.newStatusColor === c ? 'selected' : ''}"
+        data-color="${c}"
+        aria-label="Колір ${c}"
+      ></button>
+    `
+  ).join('');
+}
+
+function renderStatusManager() {
+  const counts = new Map();
+  state.songs.forEach((s) => counts.set(s.status, (counts.get(s.status) || 0) + 1));
+
+  els.statusManagerList.innerHTML = state.statuses
+    .map((st) => {
+      const cnt = counts.get(st.id) || 0;
+      const canDelete = state.statuses.length > 1;
+      return `
+        <div class="status-row" data-status-id="${escapeHtml(st.id)}">
+          <button
+            type="button"
+            class="status-color-dot dot-${escapeHtml(st.color)}"
+            data-action="cycle-color"
+            data-status-id="${escapeHtml(st.id)}"
+            title="Змінити колір"
+            aria-label="Змінити колір"
+          ></button>
+          <div class="status-row-info">
+            <div class="status-row-name">${escapeHtml(st.label)}</div>
+            <div class="status-row-count">${pluralizeSongs(cnt)}</div>
+          </div>
+          <button
+            type="button"
+            class="item-icon-btn"
+            data-action="rename-status"
+            data-status-id="${escapeHtml(st.id)}"
+            title="Перейменувати"
+            aria-label="Перейменувати статус"
+          >
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+          </button>
+          <button
+            type="button"
+            class="item-icon-btn danger"
+            data-action="delete-status"
+            data-status-id="${escapeHtml(st.id)}"
+            title="${canDelete ? 'Видалити статус' : 'Потрібен хоча б один статус'}"
+            aria-label="Видалити статус"
+            ${canDelete ? '' : 'disabled style="opacity:0.35;cursor:not-allowed;"'}
+          >
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>
+          </button>
+        </div>
+      `;
+    })
+    .join('');
+
+  renderNewStatusColorPicker();
+}
+
+function openStatusModal() {
+  state.pendingDeleteStatusId = null;
+  els.reassignBox.classList.add('hidden');
+  els.newStatusInput.value = '';
+  renderStatusManager();
+  els.statusModal.classList.remove('hidden');
+}
+
+function closeStatusModal() {
+  state.pendingDeleteStatusId = null;
+  els.reassignBox.classList.add('hidden');
+  els.statusModal.classList.add('hidden');
+}
+
+async function handleAddStatus() {
+  const label = els.newStatusInput.value.trim();
+  if (!label) {
+    els.newStatusInput.focus();
+    showToast('Введи назву статусу');
+    return;
+  }
+  const newStatus = {
+    id: GuitarDB.generateId('st'),
+    label,
+    color: state.newStatusColor,
+  };
+  const updated = [...state.statuses, newStatus];
+  await GuitarDB.saveStatuses(updated);
+  els.newStatusInput.value = '';
+  await reloadData();
+  renderStatusManager();
+  showToast(`Додано статус «${label}»`);
+}
+
 // Event Listeners
 els.searchInput.addEventListener('input', () => {
   state.search = els.searchInput.value;
@@ -816,17 +980,110 @@ els.clearSearchBtn.addEventListener('click', () => {
   els.searchInput.focus();
 });
 
-els.filterChips.forEach((chip) => {
-  chip.addEventListener('click', () => {
-    els.filterChips.forEach((c) => {
-      c.classList.remove('active');
-      c.setAttribute('aria-selected', 'false');
-    });
-    chip.classList.add('active');
-    chip.setAttribute('aria-selected', 'true');
-    state.filter = chip.dataset.filter;
-    renderAll();
-  });
+els.filterRow.addEventListener('click', (event) => {
+  const manageBtn = event.target.closest('[data-action="manage-statuses"]');
+  if (manageBtn) {
+    openStatusModal();
+    return;
+  }
+  const chip = event.target.closest('[data-filter]');
+  if (!chip) return;
+  state.filter = chip.dataset.filter;
+  renderAll();
+});
+
+els.openStatusesFromBackupBtn.addEventListener('click', () => {
+  els.backupModal.classList.add('hidden');
+  openStatusModal();
+});
+
+els.closeStatusModalBtn.addEventListener('click', closeStatusModal);
+els.statusModal.addEventListener('click', (event) => {
+  if (event.target === els.statusModal) closeStatusModal();
+});
+
+els.newStatusColorPicker.addEventListener('click', (event) => {
+  const btn = event.target.closest('[data-color]');
+  if (!btn) return;
+  state.newStatusColor = btn.dataset.color;
+  renderNewStatusColorPicker();
+});
+
+els.addStatusBtn.addEventListener('click', handleAddStatus);
+els.newStatusInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    handleAddStatus();
+  }
+});
+
+els.statusManagerList.addEventListener('click', async (event) => {
+  const btn = event.target.closest('[data-action]');
+  if (!btn) return;
+  const action = btn.dataset.action;
+  const statusId = btn.dataset.statusId;
+  const target = state.statuses.find((s) => s.id === statusId);
+  if (!target) return;
+
+  if (action === 'cycle-color') {
+    const idx = STATUS_COLORS.indexOf(target.color);
+    target.color = STATUS_COLORS[(idx + 1) % STATUS_COLORS.length];
+    await GuitarDB.saveStatuses(state.statuses);
+    await reloadData();
+    renderStatusManager();
+  } else if (action === 'rename-status') {
+    const next = prompt('Нова назва статусу:', target.label);
+    if (next === null) return;
+    const trimmed = next.trim();
+    if (!trimmed) return;
+    target.label = trimmed;
+    await GuitarDB.saveStatuses(state.statuses);
+    await reloadData();
+    renderStatusManager();
+    showToast('Статус перейменовано');
+  } else if (action === 'delete-status') {
+    if (state.statuses.length <= 1) return;
+    const usedCount = state.songs.filter((s) => s.status === statusId).length;
+    if (usedCount === 0) {
+      if (!confirm(`Видалити статус «${target.label}»?`)) return;
+      const updated = state.statuses.filter((s) => s.id !== statusId);
+      await GuitarDB.saveStatuses(updated);
+      if (state.filter === statusId) state.filter = 'all';
+      await reloadData();
+      renderStatusManager();
+      showToast('Статус видалено');
+    } else {
+      // Safe reassignment prompt so NO songs are ever lost
+      state.pendingDeleteStatusId = statusId;
+      const others = state.statuses.filter((s) => s.id !== statusId);
+      els.reassignText.textContent = `У статусі «${target.label}» є ${pluralizeSongs(usedCount)}. Обери, куди перенести їх перед видаленням:`;
+      els.reassignTargetSelect.innerHTML = others
+        .map((st) => `<option value="${escapeHtml(st.id)}">${escapeHtml(st.label)}</option>`)
+        .join('');
+      els.reassignBox.classList.remove('hidden');
+    }
+  }
+});
+
+els.confirmReassignDeleteBtn.addEventListener('click', async () => {
+  const fromId = state.pendingDeleteStatusId;
+  const toId = els.reassignTargetSelect.value;
+  if (!fromId || !toId) return;
+
+  await GuitarDB.reassignSongsStatus(fromId, toId);
+  const updated = state.statuses.filter((s) => s.id !== fromId);
+  await GuitarDB.saveStatuses(updated);
+  if (state.filter === fromId) state.filter = 'all';
+  state.pendingDeleteStatusId = null;
+  els.reassignBox.classList.add('hidden');
+  await reloadData();
+  renderStatusManager();
+  showToast('Пісні перенесено, статус видалено');
+});
+
+els.cancelReassignBtn.addEventListener('click', () => {
+  state.pendingDeleteStatusId = null;
+  els.reassignBox.classList.add('hidden');
 });
 
 els.songList.addEventListener('click', async (event) => {
@@ -932,6 +1189,7 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') {
     if (!els.songModal.classList.contains('hidden')) closeSongModal();
     if (!els.backupModal.classList.contains('hidden')) els.backupModal.classList.add('hidden');
+    if (!els.statusModal.classList.contains('hidden')) closeStatusModal();
   }
 });
 
