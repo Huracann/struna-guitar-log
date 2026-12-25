@@ -53,8 +53,11 @@ const els = {
   songArtistInput: document.getElementById('songArtistInput'),
   songStatusSelect: document.getElementById('songStatusSelect'),
   songTuningInput: document.getElementById('songTuningInput'),
+  songTuningUnknownInput: document.getElementById('songTuningUnknownInput'),
+  songOriginalInput: document.getElementById('songOriginalInput'),
   songCapoInput: document.getElementById('songCapoInput'),
   songBpmInput: document.getElementById('songBpmInput'),
+  detectBpmBtn: document.getElementById('detectBpmBtn'),
   songNotesInput: document.getElementById('songNotesInput'),
   songFavInput: document.getElementById('songFavInput'),
 
@@ -268,7 +271,9 @@ function getFilteredSongs() {
     if (state.filter !== 'all' && song.status !== state.filter) return false;
     if (!q) return true;
     const statusLabel = getStatusMeta(song.status).label;
-    const haystack = [song.title, song.artist, song.notes, song.tuning, statusLabel].join(' ').toLowerCase();
+    const originTag = song.isOriginal ? 'власна original' : '';
+    const tuningTag = song.tuningUnknown ? 'невідомий стрій' : song.tuning;
+    const haystack = [song.title, song.artist, song.notes, tuningTag, statusLabel, originTag].join(' ').toLowerCase();
     return haystack.includes(q);
   });
 }
@@ -306,7 +311,12 @@ function renderAll() {
       const linkCount = Array.isArray(song.links) ? song.links.length : 0;
 
       const metaPills = [];
-      if (song.tuning && song.tuning !== 'Standard') {
+      if (song.isOriginal) {
+        metaPills.push('<span class="meta-pill meta-pill-original">Власна</span>');
+      }
+      if (song.tuningUnknown) {
+        metaPills.push('<span class="meta-pill meta-pill-unknown">Стрій: ?</span>');
+      } else if (song.tuning && song.tuning !== 'Standard') {
         metaPills.push(`<span class="meta-pill">${escapeHtml(song.tuning)}</span>`);
       }
       if (song.capo) {
@@ -477,7 +487,10 @@ async function openSongModal(songId = null) {
     els.songTitleInput.value = song.title || '';
     els.songArtistInput.value = song.artist || '';
     renderStatusSelect(song.status);
+    els.songOriginalInput.checked = Boolean(song.isOriginal);
+    els.songTuningUnknownInput.checked = Boolean(song.tuningUnknown);
     els.songTuningInput.value = song.tuning || 'Standard';
+    syncTuningInputState();
     els.songCapoInput.value = song.capo || '';
     els.songBpmInput.value = song.bpm || '';
     els.songNotesInput.value = song.notes || '';
@@ -493,7 +506,10 @@ async function openSongModal(songId = null) {
     els.songArtistInput.value = '';
     const defaultStatus = state.filter !== 'all' ? state.filter : state.statuses[0]?.id || 'learned';
     renderStatusSelect(defaultStatus);
+    els.songOriginalInput.checked = false;
+    els.songTuningUnknownInput.checked = false;
     els.songTuningInput.value = 'Standard';
+    syncTuningInputState();
     els.songCapoInput.value = '';
     els.songBpmInput.value = '';
     els.songNotesInput.value = '';
@@ -538,6 +554,29 @@ function renderDraftLinks() {
     .join('');
 }
 
+function syncTuningInputState() {
+  const unknown = els.songTuningUnknownInput.checked;
+  els.songTuningInput.disabled = unknown;
+  if (unknown) {
+    els.songTuningInput.placeholder = 'Невідомий';
+  } else {
+    els.songTuningInput.placeholder = 'Standard';
+  }
+}
+
+function getAudioExtension(fileName = '', mimeType = '') {
+  const nameMatch = String(fileName || '').match(/\.([a-zA-Z0-9]{2,5})$/);
+  if (nameMatch) return nameMatch[1].toUpperCase();
+  const mime = String(mimeType || '').toLowerCase();
+  if (mime.includes('mpeg') || mime.includes('mp3')) return 'MP3';
+  if (mime.includes('mp4') || mime.includes('m4a') || mime.includes('aac')) return 'M4A';
+  if (mime.includes('wav')) return 'WAV';
+  if (mime.includes('ogg')) return 'OGG';
+  if (mime.includes('flac')) return 'FLAC';
+  if (mime.includes('webm')) return 'WEBM';
+  return 'AUDIO';
+}
+
 function renderDraftAudio() {
   const count = state.draftAudio.length;
   els.audioCountBadge.textContent = pluralizeAudio(count);
@@ -553,15 +592,42 @@ function renderDraftAudio() {
         day: '2-digit',
         month: '2-digit',
       });
+      const ext = aud.ext || getAudioExtension(aud.originalName, aud.mimeType);
+      const bytes = aud.size || aud.blob?.size || 0;
+      const sizeStr = bytes > 0 ? formatBytes(bytes) : '';
+      const bpmStr = aud.detectedBpm ? `~${aud.detectedBpm} BPM` : '';
+      const metaParts = [formatDuration(aud.duration)];
+      if (sizeStr) metaParts.push(sizeStr);
+      if (bpmStr) metaParts.push(bpmStr);
+      metaParts.push(dateStr);
+      if (aud.isNew) metaParts.push('нове');
+
+      const titleAttr = aud.originalName ? ` title="Файл: ${escapeHtml(aud.originalName)}"` : '';
+      const isPrimary = Boolean(aud.isPrimary);
+
       return `
-        <div class="audio-item" data-audio-id="${escapeHtml(aud.id)}">
+        <div class="audio-item ${isPrimary ? 'is-primary' : ''}" data-audio-id="${escapeHtml(aud.id)}"${titleAttr}>
           <button type="button" class="audio-item-play ${isPlaying ? 'active' : ''}" data-action="play-draft" data-audio-id="${escapeHtml(aud.id)}" aria-label="Прослухати">
             ${isPlaying ? ICON_PAUSE : ICON_PLAY}
           </button>
           <div class="audio-item-info">
-            <div class="audio-item-label">${escapeHtml(aud.label)}</div>
-            <div class="audio-item-meta">${formatDuration(aud.duration)} · ${dateStr}${aud.isNew ? ' · нове' : ''}</div>
+            <div class="audio-item-label">
+              ${escapeHtml(aud.label)}<span class="ext-badge">${escapeHtml(ext)}</span>
+            </div>
+            <div class="audio-item-meta">${metaParts.join(' · ')}</div>
           </div>
+          <button
+            type="button"
+            class="item-icon-btn ${isPrimary ? 'primary-active' : ''}"
+            data-action="set-primary"
+            data-audio-id="${escapeHtml(aud.id)}"
+            title="${isPrimary ? 'Основний запис (грає в головному меню)' : 'Зробити основним записом'}"
+            aria-label="${isPrimary ? 'Основний запис' : 'Зробити основним записом'}"
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="${isPrimary ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+            </svg>
+          </button>
           <button type="button" class="item-icon-btn" data-action="rename-audio" data-audio-id="${escapeHtml(aud.id)}" aria-label="Перейменувати">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
           </button>
@@ -598,6 +664,8 @@ async function handleSaveSong() {
     artist: els.songArtistInput.value.trim(),
     status: els.songStatusSelect.value,
     tuning: els.songTuningInput.value.trim() || 'Standard',
+    tuningUnknown: els.songTuningUnknownInput.checked,
+    isOriginal: els.songOriginalInput.checked,
     capo: els.songCapoInput.value.trim(),
     bpm: els.songBpmInput.value.trim(),
     notes: els.songNotesInput.value,
@@ -607,7 +675,9 @@ async function handleSaveSong() {
   });
 
   // Save any newly recorded/uploaded audio attached to this draft
+  let primaryId = null;
   for (const aud of state.draftAudio) {
+    if (aud.isPrimary) primaryId = aud.id;
     if (aud.isNew) {
       await GuitarDB.saveAudio({
         id: aud.id,
@@ -616,8 +686,16 @@ async function handleSaveSong() {
         mimeType: aud.mimeType,
         duration: aud.duration,
         blob: aud.blob,
+        originalName: aud.originalName || '',
+        ext: aud.ext || '',
+        size: aud.size || aud.blob?.size || 0,
+        isPrimary: Boolean(aud.isPrimary),
+        detectedBpm: aud.detectedBpm || null,
       });
     }
+  }
+  if (primaryId) {
+    await GuitarDB.setPrimaryAudio(savedSong.id, primaryId);
   }
 
   closeSongModal();
@@ -700,6 +778,8 @@ async function toggleRecording() {
 
       if (blob.size > 0) {
         const nextNum = state.draftAudio.length + 1;
+        const ext = getAudioExtension('', finalMime);
+        const isFirst = state.draftAudio.length === 0;
         const newRec = {
           id: GuitarDB.generateId('aud'),
           songId: state.editingSongId || 'draft',
@@ -707,9 +787,25 @@ async function toggleRecording() {
           mimeType: finalMime,
           duration: elapsedSec,
           blob,
+          originalName: '',
+          ext,
+          size: blob.size,
+          isPrimary: isFirst,
+          detectedBpm: null,
           createdAt: Date.now(),
           isNew: true,
         };
+
+        // Try silent offline BPM estimate for clips >= 4s
+        if (elapsedSec >= 4) {
+          const bpm = await detectBpmFromBlob(blob);
+          if (bpm) {
+            newRec.detectedBpm = bpm;
+            if (!els.songBpmInput.value.trim()) {
+              els.songBpmInput.value = String(bpm);
+            }
+          }
+        }
 
         // If editing an existing song, persist immediately so it's never lost!
         if (state.editingSongId) {
@@ -720,7 +816,7 @@ async function toggleRecording() {
 
         state.draftAudio.unshift(newRec);
         renderDraftAudio();
-        showToast('Аудіонотатку збережено');
+        showToast(newRec.detectedBpm ? `Аудіо збережено (~${newRec.detectedBpm} BPM)` : 'Аудіонотатку збережено');
       }
     };
 
@@ -768,6 +864,8 @@ async function handleAudioFileUpload(event) {
 
   const duration = await measureAudioDuration(file);
   const cleanName = file.name.replace(/\.[^/.]+$/, '').slice(0, 42) || 'Аудіофайл';
+  const ext = getAudioExtension(file.name, file.type);
+  const isFirst = state.draftAudio.length === 0;
 
   const rec = {
     id: GuitarDB.generateId('aud'),
@@ -776,9 +874,24 @@ async function handleAudioFileUpload(event) {
     mimeType: file.type || 'audio/mpeg',
     duration,
     blob: file,
+    originalName: file.name || '',
+    ext,
+    size: file.size || 0,
+    isPrimary: isFirst,
+    detectedBpm: null,
     createdAt: Date.now(),
     isNew: true,
   };
+
+  if (duration >= 4) {
+    const bpm = await detectBpmFromBlob(file);
+    if (bpm) {
+      rec.detectedBpm = bpm;
+      if (!els.songBpmInput.value.trim()) {
+        els.songBpmInput.value = String(bpm);
+      }
+    }
+  }
 
   if (state.editingSongId) {
     await GuitarDB.saveAudio(rec);
@@ -788,7 +901,94 @@ async function handleAudioFileUpload(event) {
 
   state.draftAudio.unshift(rec);
   renderDraftAudio();
-  showToast('Аудіофайл додано');
+  showToast(rec.detectedBpm ? `Файл ${ext} додано (~${rec.detectedBpm} BPM)` : `Файл ${ext} додано`);
+}
+
+/**
+ * Автоматичне визначення BPM прямо в браузері (без інтернету/сервера)
+ * через обчислення енергетичних піків та автокореляцію у діапазоні 60–180 BPM.
+ */
+async function detectBpmFromBlob(blob) {
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx || !blob) return null;
+
+  let ctx;
+  try {
+    ctx = new AudioCtx();
+    const arrayBuffer = await blob.arrayBuffer();
+    const audioBuffer = await ctx.decodeAudioData(arrayBuffer);
+
+    if (audioBuffer.duration < 3) return null;
+
+    // Analyze up to the first 30 seconds for speed on mobile
+    const sampleRate = audioBuffer.sampleRate;
+    const maxSamples = Math.min(audioBuffer.length, Math.floor(sampleRate * 30));
+    const channelData = audioBuffer.getChannelData(0);
+
+    // Downsample to ~100 energy frames per second (10ms hop)
+    const hopSize = Math.max(1, Math.floor(sampleRate / 100));
+    const frameCount = Math.floor(maxSamples / hopSize);
+    if (frameCount < 250) return null;
+
+    const energy = new Float32Array(frameCount);
+    for (let i = 0; i < frameCount; i++) {
+      let sum = 0;
+      const offset = i * hopSize;
+      for (let j = 0; j < hopSize; j++) {
+        const v = channelData[offset + j];
+        sum += v * v;
+      }
+      energy[i] = Math.sqrt(sum / hopSize);
+    }
+
+    // Half-wave rectified onset difference (highlights strums/plucks)
+    const onset = new Float32Array(frameCount);
+    for (let i = 1; i < frameCount; i++) {
+      const diff = energy[i] - energy[i - 1];
+      onset[i] = diff > 0 ? diff : 0;
+    }
+
+    // Autocorrelation over lag corresponding to 60..180 BPM
+    const fps = sampleRate / hopSize;
+    const minLag = Math.floor((fps * 60) / 180);
+    const maxLag = Math.ceil((fps * 60) / 60);
+
+    let bestLag = -1;
+    let bestScore = 0;
+    let meanScore = 0;
+    const lagsChecked = Math.max(1, maxLag - minLag + 1);
+
+    for (let lag = minLag; lag <= maxLag; lag++) {
+      let score = 0;
+      const limit = frameCount - lag;
+      for (let i = 0; i < limit; i++) {
+        score += onset[i] * onset[i + lag];
+      }
+      score /= limit;
+      meanScore += score;
+      if (score > bestScore) {
+        bestScore = score;
+        bestLag = lag;
+      }
+    }
+
+    meanScore /= lagsChecked;
+    // Reject weak/non-rhythmic clips (silence, ambient noise)
+    if (bestLag <= 0 || bestScore <= 0 || bestScore < meanScore * 1.18) {
+      return null;
+    }
+
+    let bpm = (60 * fps) / bestLag;
+    while (bpm < 68) bpm *= 2;
+    while (bpm > 175) bpm /= 2;
+    return Math.round(bpm);
+  } catch {
+    return null;
+  } finally {
+    if (ctx && ctx.close) {
+      ctx.close().catch(() => {});
+    }
+  }
 }
 
 function measureAudioDuration(blob) {
@@ -1094,7 +1294,8 @@ els.songList.addEventListener('click', async (event) => {
     const song = state.songs.find((s) => s.id === songId);
     const audioItems = state.audioBySong.get(songId) || [];
     if (audioItems.length > 0) {
-      await playAudioRecord(audioItems[0], song?.title);
+      const primaryAudio = audioItems.find((a) => a.isPrimary) || audioItems[0];
+      await playAudioRecord(primaryAudio, song?.title);
     } else {
       openSongModal(songId);
     }
@@ -1112,6 +1313,41 @@ els.emptyAddBtn.addEventListener('click', () => openSongModal(null));
 els.closeSongModalBtn.addEventListener('click', closeSongModal);
 els.saveSongBtn.addEventListener('click', handleSaveSong);
 els.deleteSongBtn.addEventListener('click', handleDeleteSong);
+els.songTuningUnknownInput.addEventListener('change', syncTuningInputState);
+
+els.detectBpmBtn.addEventListener('click', async () => {
+  const sourceAudio = state.draftAudio.find((a) => a.isPrimary) || state.draftAudio[0];
+  if (!sourceAudio) {
+    showToast('Спочатку запиши або додай аудіо');
+    return;
+  }
+  els.detectBpmBtn.disabled = true;
+  const prevText = els.detectBpmBtn.textContent;
+  els.detectBpmBtn.textContent = '...';
+  try {
+    let blob = sourceAudio.blob;
+    if (!blob) {
+      const full = await GuitarDB.getAudioById(sourceAudio.id);
+      blob = full?.blob;
+    }
+    const bpm = await detectBpmFromBlob(blob);
+    if (bpm) {
+      els.songBpmInput.value = String(bpm);
+      sourceAudio.detectedBpm = bpm;
+      if (!sourceAudio.isNew) {
+        await GuitarDB.updateAudioBpm(sourceAudio.id, bpm);
+        await reloadData();
+      }
+      renderDraftAudio();
+      showToast(`Визначено темп: ~${bpm} BPM`);
+    } else {
+      showToast('Не вдалося чітко визначити BPM (потрібен довший ритмічний уривок)', 3400);
+    }
+  } finally {
+    els.detectBpmBtn.disabled = false;
+    els.detectBpmBtn.textContent = prevText;
+  }
+});
 
 els.songModal.addEventListener('click', (event) => {
   if (event.target === els.songModal) closeSongModal();
@@ -1130,6 +1366,21 @@ els.audioList.addEventListener('click', async (event) => {
 
   if (action === 'play-draft') {
     await playAudioRecord(aud, els.songTitleInput.value.trim() || 'Чернетка');
+  } else if (action === 'set-primary') {
+    state.draftAudio.forEach((a) => {
+      a.isPrimary = a.id === audioId;
+    });
+    // Sort so primary floats to top inside modal too
+    state.draftAudio.sort((a, b) => {
+      if (Boolean(b.isPrimary) !== Boolean(a.isPrimary)) return b.isPrimary ? 1 : -1;
+      return (b.createdAt || 0) - (a.createdAt || 0);
+    });
+    if (state.editingSongId && !aud.isNew) {
+      await GuitarDB.setPrimaryAudio(state.editingSongId, audioId);
+      await reloadData();
+    }
+    renderDraftAudio();
+    showToast(`«${aud.label}» — основний запис`);
   } else if (action === 'rename-audio') {
     const nextLabel = prompt('Назва запису (напр. Вступ, Приспів):', aud.label);
     if (nextLabel === null) return;

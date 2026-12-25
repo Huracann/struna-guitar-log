@@ -1346,6 +1346,88 @@ body.player-visible .toast {
   transform: scale(1.1);
 }
 
+/* v1.2.0: Inline flags, BPM detect, Primary audio, Format badge */
+.inline-flags-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 20px;
+  padding: 6px 2px 12px;
+}
+
+.bpm-input-wrap {
+  display: flex;
+  gap: 6px;
+}
+
+.bpm-input-wrap .input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.bpm-auto-btn {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  border: 1px solid rgba(226, 163, 84, 0.3);
+  color: var(--accent);
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.bpm-auto-btn:hover {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.bpm-auto-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.input:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.audio-item.is-primary {
+  border-color: rgba(226, 163, 84, 0.48);
+  background: linear-gradient(90deg, rgba(226, 163, 84, 0.09), rgba(28, 24, 20, 0.98));
+}
+
+.item-icon-btn.primary-active {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.ext-badge {
+  display: inline-block;
+  padding: 1px 5px;
+  margin-left: 3px;
+  border-radius: 4px;
+  background: rgba(235, 212, 180, 0.1);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  vertical-align: middle;
+}
+
+.meta-pill-original {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: var(--font-sans);
+  font-weight: 600;
+}
+
+.meta-pill-unknown {
+  color: var(--text-dim);
+}
+
 /* Responsive desktop centering */
 @media (min-width: 720px) {
   .modal-backdrop {

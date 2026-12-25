@@ -202,6 +202,8 @@ export const GuitarDB = {
       artist: (songData.artist || '').trim(),
       status: songData.status || 'learned',
       tuning: (songData.tuning || 'Standard').trim(),
+      tuningUnknown: Boolean(songData.tuningUnknown),
+      isOriginal: Boolean(songData.isOriginal),
       capo: songData.capo === '' || songData.capo == null ? '' : String(songData.capo).trim(),
       bpm: songData.bpm === '' || songData.bpm == null ? '' : String(songData.bpm).trim(),
       notes: songData.notes || '',
@@ -230,7 +232,10 @@ export const GuitarDB = {
     const db = await openDB();
     const store = db.transaction('audio', 'readonly').objectStore('audio');
     const items = await reqToPromise(store.getAll());
-    return (items || []).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    return (items || []).sort((a, b) => {
+      if (Boolean(b.isPrimary) !== Boolean(a.isPrimary)) return b.isPrimary ? 1 : -1;
+      return (b.createdAt || 0) - (a.createdAt || 0);
+    });
   },
 
   async getAudioForSong(songId) {
@@ -238,7 +243,10 @@ export const GuitarDB = {
     const store = db.transaction('audio', 'readonly').objectStore('audio');
     const index = store.index('songId');
     const items = await reqToPromise(index.getAll(songId));
-    return (items || []).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    return (items || []).sort((a, b) => {
+      if (Boolean(b.isPrimary) !== Boolean(a.isPrimary)) return b.isPrimary ? 1 : -1;
+      return (b.createdAt || 0) - (a.createdAt || 0);
+    });
   },
 
   async getAudioById(id) {
@@ -247,14 +255,19 @@ export const GuitarDB = {
     return reqToPromise(store.get(id));
   },
 
-  async saveAudio({ id, songId, label, mimeType, duration, blob }) {
+  async saveAudio({ id, songId, label, mimeType, duration, blob, originalName, ext, size, isPrimary, detectedBpm }) {
     const record = {
       id: id || generateId('aud'),
       songId,
       label: (label || 'Аудіонотатка').trim(),
-      mimeType: mimeType || blob.type || 'audio/webm',
+      mimeType: mimeType || blob?.type || 'audio/webm',
       duration: Number.isFinite(duration) ? Math.round(duration) : 0,
       blob,
+      originalName: originalName || '',
+      ext: ext ? String(ext).toUpperCase() : '',
+      size: Number.isFinite(size) ? size : (blob?.size || 0),
+      isPrimary: Boolean(isPrimary),
+      detectedBpm: Number.isFinite(detectedBpm) && detectedBpm > 0 ? Math.round(detectedBpm) : null,
       createdAt: Date.now(),
     };
     await tx(['audio', 'songs'], 'readwrite', (t) => {
@@ -269,6 +282,29 @@ export const GuitarDB = {
       };
     });
     return record;
+  },
+
+  async setPrimaryAudio(songId, audioId) {
+    const items = await this.getAudioForSong(songId);
+    await tx(['audio'], 'readwrite', (t) => {
+      const store = t.objectStore('audio');
+      items.forEach((item) => {
+        const shouldBePrimary = item.id === audioId;
+        if (Boolean(item.isPrimary) !== shouldBePrimary) {
+          store.put({ ...item, isPrimary: shouldBePrimary });
+        }
+      });
+    });
+  },
+
+  async updateAudioBpm(id, bpm) {
+    const existing = await this.getAudioById(id);
+    if (!existing) return null;
+    existing.detectedBpm = Number.isFinite(bpm) && bpm > 0 ? Math.round(bpm) : null;
+    await tx(['audio'], 'readwrite', (t) => {
+      t.objectStore('audio').put(existing);
+    });
+    return existing;
   },
 
   async renameAudio(id, label) {
@@ -333,6 +369,11 @@ export const GuitarDB = {
         label: item.label,
         mimeType: item.mimeType,
         duration: item.duration || 0,
+        originalName: item.originalName || '',
+        ext: item.ext || '',
+        size: item.size || item.blob?.size || 0,
+        isPrimary: Boolean(item.isPrimary),
+        detectedBpm: item.detectedBpm || null,
         createdAt: item.createdAt || Date.now(),
         dataUrl,
       });
@@ -369,6 +410,11 @@ export const GuitarDB = {
         label: item.label || 'Аудіонотатка',
         mimeType: item.mimeType || blob.type || 'audio/webm',
         duration: item.duration || 0,
+        originalName: item.originalName || '',
+        ext: item.ext || '',
+        size: item.size || blob.size || 0,
+        isPrimary: Boolean(item.isPrimary),
+        detectedBpm: item.detectedBpm || null,
         createdAt: item.createdAt || Date.now(),
         blob,
       });

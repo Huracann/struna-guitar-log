@@ -141,6 +141,18 @@
             </div>
           </div>
 
+          <!-- Song origin & tuning flags -->
+          <div class="inline-flags-row">
+            <label class="fav-toggle">
+              <input type="checkbox" id="songOriginalInput" />
+              <span>Власна пісня</span>
+            </label>
+            <label class="fav-toggle">
+              <input type="checkbox" id="songTuningUnknownInput" />
+              <span>Невідомий стрій</span>
+            </label>
+          </div>
+
           <!-- Guitar Specs -->
           <div class="form-row-3">
             <div class="form-group">
@@ -160,7 +172,10 @@
             </div>
             <div class="form-group">
               <label for="songBpmInput">BPM</label>
-              <input type="text" id="songBpmInput" class="input" placeholder="120" inputmode="numeric" />
+              <div class="bpm-input-wrap">
+                <input type="text" id="songBpmInput" class="input" placeholder="120" inputmode="numeric" />
+                <button type="button" class="bpm-auto-btn" id="detectBpmBtn" title="Визначити BPM з аудіозапису">Авто</button>
+              </div>
             </div>
           </div>
 
@@ -314,7 +329,7 @@
           Керувати статусами (категоріями)
         </button>
 
-        <div class="version-line">Версія додатка: <span>1.1.0</span> · Схема БД: <span>v1</span></div>
+        <div class="version-line">Версія додатка: <span>1.2.0</span> · Схема БД: <span>v1</span></div>
       </div>
     </div>
   </div>
