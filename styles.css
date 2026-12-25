@@ -890,12 +890,27 @@ body.player-visible .fab {
 
 .audio-item {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 10px;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 11px;
   border-radius: var(--radius-sm);
   background: var(--bg-elevated);
   border: 1px solid var(--border);
+}
+
+.audio-item-top {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.audio-item-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(235, 212, 180, 0.06);
 }
 
 .audio-item-play {
@@ -921,7 +936,7 @@ body.player-visible .fab {
 }
 
 .audio-item-label {
-  font-size: 0.86rem;
+  font-size: 0.88rem;
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
@@ -930,15 +945,19 @@ body.player-visible .fab {
 
 .audio-item-meta {
   font-family: var(--font-mono);
-  font-size: 0.7rem;
-  color: var(--text-dim);
+  font-size: 0.69rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .item-icon-btn {
+  flex: 0 0 32px;
   width: 32px;
   height: 32px;
   border-radius: 8px;
-  color: var(--text-dim);
+  color: var(--text-muted);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -952,6 +971,33 @@ body.player-visible .fab {
 .item-icon-btn.danger:hover {
   background: var(--danger-soft);
   color: var(--danger);
+}
+
+.primary-pill-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.primary-pill-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.primary-pill-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* Links List */

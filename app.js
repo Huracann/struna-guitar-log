@@ -607,33 +607,34 @@ function renderDraftAudio() {
 
       return `
         <div class="audio-item ${isPrimary ? 'is-primary' : ''}" data-audio-id="${escapeHtml(aud.id)}"${titleAttr}>
-          <button type="button" class="audio-item-play ${isPlaying ? 'active' : ''}" data-action="play-draft" data-audio-id="${escapeHtml(aud.id)}" aria-label="Прослухати">
-            ${isPlaying ? ICON_PAUSE : ICON_PLAY}
-          </button>
-          <div class="audio-item-info">
-            <div class="audio-item-label">
-              ${escapeHtml(aud.label)}<span class="ext-badge">${escapeHtml(ext)}</span>
+          <div class="audio-item-top">
+            <button type="button" class="audio-item-play ${isPlaying ? 'active' : ''}" data-action="play-draft" data-audio-id="${escapeHtml(aud.id)}" aria-label="Прослухати">
+              ${isPlaying ? ICON_PAUSE : ICON_PLAY}
+            </button>
+            <div class="audio-item-info">
+              <div class="audio-item-label">
+                ${escapeHtml(aud.label)}<span class="ext-badge">${escapeHtml(ext)}</span>
+              </div>
             </div>
-            <div class="audio-item-meta">${metaParts.join(' · ')}</div>
+            <button type="button" class="item-icon-btn" data-action="rename-audio" data-audio-id="${escapeHtml(aud.id)}" aria-label="Перейменувати">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+            </button>
+            <button type="button" class="item-icon-btn danger" data-action="delete-audio" data-audio-id="${escapeHtml(aud.id)}" aria-label="Видалити запис">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>
+            </button>
           </div>
-          <button
-            type="button"
-            class="item-icon-btn ${isPrimary ? 'primary-active' : ''}"
-            data-action="set-primary"
-            data-audio-id="${escapeHtml(aud.id)}"
-            title="${isPrimary ? 'Основний запис (грає в головному меню)' : 'Зробити основним записом'}"
-            aria-label="${isPrimary ? 'Основний запис' : 'Зробити основним записом'}"
-          >
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="${isPrimary ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
-            </svg>
-          </button>
-          <button type="button" class="item-icon-btn" data-action="rename-audio" data-audio-id="${escapeHtml(aud.id)}" aria-label="Перейменувати">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
-          </button>
-          <button type="button" class="item-icon-btn danger" data-action="delete-audio" data-audio-id="${escapeHtml(aud.id)}" aria-label="Видалити запис">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>
-          </button>
+          <div class="audio-item-bottom">
+            <div class="audio-item-meta">${metaParts.join(' · ')}</div>
+            <button
+              type="button"
+              class="primary-pill-btn ${isPrimary ? 'active' : ''}"
+              data-action="set-primary"
+              data-audio-id="${escapeHtml(aud.id)}"
+              title="${isPrimary ? 'Грає з головного меню' : 'Вибрати для головного меню'}"
+            >
+              <span>${isPrimary ? '★ Основний' : '☆ Основний'}</span>
+            </button>
+          </div>
         </div>
       `;
     })
@@ -905,58 +906,92 @@ async function handleAudioFileUpload(event) {
 }
 
 /**
- * Автоматичне визначення BPM прямо в браузері (без інтернету/сервера)
- * через обчислення енергетичних піків та автокореляцію у діапазоні 60–180 BPM.
+ * Автоматичне визначення BPM прямо в браузері (без інтернету/сервера).
+ * Покращений алгоритм для акустичної та електрогітари:
+ * - зведення стерео у моно
+ * - RMS-огинаюча з кроком 20мс + згладжування
+ * - нормалізована автокореляція в діапазоні 60–180 BPM з м'яким пріоритетом ~105 BPM
  */
-async function detectBpmFromBlob(blob) {
+async function analyzeBpmFromBlob(blob) {
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
-  if (!AudioCtx || !blob) return null;
+  if (!AudioCtx) return { bpm: null, error: 'Браузер не підтримує Web Audio API' };
+  if (!blob || !blob.size) return { bpm: null, error: 'Аудіофайл порожній' };
 
   let ctx;
   try {
     ctx = new AudioCtx();
-    const arrayBuffer = await blob.arrayBuffer();
-    const audioBuffer = await ctx.decodeAudioData(arrayBuffer);
+    const rawBuffer = await blob.arrayBuffer();
+    const audioBuffer = await ctx.decodeAudioData(rawBuffer.slice(0));
 
-    if (audioBuffer.duration < 3) return null;
+    if (audioBuffer.duration < 2.5) {
+      return { bpm: null, error: 'Запис занадто короткий (потрібно хоча б 3 секунди)' };
+    }
 
-    // Analyze up to the first 30 seconds for speed on mobile
     const sampleRate = audioBuffer.sampleRate;
-    const maxSamples = Math.min(audioBuffer.length, Math.floor(sampleRate * 30));
-    const channelData = audioBuffer.getChannelData(0);
+    const maxSamples = Math.min(audioBuffer.length, Math.floor(sampleRate * 45));
+    const channels = audioBuffer.numberOfChannels;
 
-    // Downsample to ~100 energy frames per second (10ms hop)
-    const hopSize = Math.max(1, Math.floor(sampleRate / 100));
+    // Mix to mono
+    const mono = new Float32Array(maxSamples);
+    for (let c = 0; c < channels; c++) {
+      const ch = audioBuffer.getChannelData(c);
+      for (let i = 0; i < maxSamples; i++) {
+        mono[i] += ch[i] / channels;
+      }
+    }
+
+    // 20ms RMS hop (~50 frames/sec) — ideal for guitar strums & plucks
+    const hopSize = Math.max(1, Math.floor(sampleRate * 0.02));
     const frameCount = Math.floor(maxSamples / hopSize);
-    if (frameCount < 250) return null;
+    if (frameCount < 100) {
+      return { bpm: null, error: 'Недостатньо даних для аналізу' };
+    }
 
     const energy = new Float32Array(frameCount);
     for (let i = 0; i < frameCount; i++) {
       let sum = 0;
       const offset = i * hopSize;
       for (let j = 0; j < hopSize; j++) {
-        const v = channelData[offset + j];
+        const v = mono[offset + j];
         sum += v * v;
       }
       energy[i] = Math.sqrt(sum / hopSize);
     }
 
-    // Half-wave rectified onset difference (highlights strums/plucks)
-    const onset = new Float32Array(frameCount);
+    // Smooth energy difference (half-wave rectified onset)
+    const rawOnset = new Float32Array(frameCount);
+    let maxOnset = 0;
     for (let i = 1; i < frameCount; i++) {
       const diff = energy[i] - energy[i - 1];
-      onset[i] = diff > 0 ? diff : 0;
+      const val = diff > 0 ? diff : 0;
+      rawOnset[i] = val;
+      if (val > maxOnset) maxOnset = val;
     }
 
-    // Autocorrelation over lag corresponding to 60..180 BPM
+    if (maxOnset < 0.0002) {
+      return { bpm: null, error: 'У записі майже тиша' };
+    }
+
+    // 3-point smoothing reduces high-frequency fret/string noise
+    const onset = new Float32Array(frameCount);
+    let meanOnset = 0;
+    for (let i = 1; i < frameCount - 1; i++) {
+      onset[i] = (rawOnset[i - 1] + 2 * rawOnset[i] + rawOnset[i + 1]) / 4;
+      meanOnset += onset[i];
+    }
+    meanOnset /= frameCount;
+
+    // Zero-mean envelope for sharper correlation peaks
+    for (let i = 0; i < frameCount; i++) {
+      onset[i] = Math.max(0, onset[i] - meanOnset * 0.65);
+    }
+
     const fps = sampleRate / hopSize;
-    const minLag = Math.floor((fps * 60) / 180);
-    const maxLag = Math.ceil((fps * 60) / 60);
+    const minLag = Math.max(4, Math.floor((fps * 60) / 180));
+    const maxLag = Math.min(Math.floor(frameCount / 2), Math.ceil((fps * 60) / 58));
 
     let bestLag = -1;
-    let bestScore = 0;
-    let meanScore = 0;
-    const lagsChecked = Math.max(1, maxLag - minLag + 1);
+    let bestWeightedScore = -1;
 
     for (let lag = minLag; lag <= maxLag; lag++) {
       let score = 0;
@@ -965,30 +1000,39 @@ async function detectBpmFromBlob(blob) {
         score += onset[i] * onset[i + lag];
       }
       score /= limit;
-      meanScore += score;
-      if (score > bestScore) {
-        bestScore = score;
+
+      // Gentle Gaussian tempo prior centered at 108 BPM to avoid half/double-time errors
+      const candBpm = (60 * fps) / lag;
+      const logDiff = Math.log2(candBpm / 108);
+      const prior = Math.exp(-0.5 * (logDiff / 0.68) ** 2);
+      const weighted = score * (0.72 + 0.28 * prior);
+
+      if (weighted > bestWeightedScore) {
+        bestWeightedScore = weighted;
         bestLag = lag;
       }
     }
 
-    meanScore /= lagsChecked;
-    // Reject weak/non-rhythmic clips (silence, ambient noise)
-    if (bestLag <= 0 || bestScore <= 0 || bestScore < meanScore * 1.18) {
-      return null;
+    if (bestLag <= 0 || bestWeightedScore <= 0) {
+      return { bpm: null, error: 'Не вдалося визначити чіткий ритм' };
     }
 
     let bpm = (60 * fps) / bestLag;
-    while (bpm < 68) bpm *= 2;
-    while (bpm > 175) bpm /= 2;
-    return Math.round(bpm);
-  } catch {
-    return null;
+    while (bpm < 65) bpm *= 2;
+    while (bpm > 178) bpm /= 2;
+    return { bpm: Math.round(bpm), error: null };
+  } catch (err) {
+    return { bpm: null, error: 'Цей формат аудіо не вдалося розкодувати для аналізу BPM' };
   } finally {
     if (ctx && ctx.close) {
       ctx.close().catch(() => {});
     }
   }
+}
+
+async function detectBpmFromBlob(blob) {
+  const res = await analyzeBpmFromBlob(blob);
+  return res.bpm;
 }
 
 function measureAudioDuration(blob) {
@@ -1330,18 +1374,18 @@ els.detectBpmBtn.addEventListener('click', async () => {
       const full = await GuitarDB.getAudioById(sourceAudio.id);
       blob = full?.blob;
     }
-    const bpm = await detectBpmFromBlob(blob);
-    if (bpm) {
-      els.songBpmInput.value = String(bpm);
-      sourceAudio.detectedBpm = bpm;
+    const result = await analyzeBpmFromBlob(blob);
+    if (result.bpm) {
+      els.songBpmInput.value = String(result.bpm);
+      sourceAudio.detectedBpm = result.bpm;
       if (!sourceAudio.isNew) {
-        await GuitarDB.updateAudioBpm(sourceAudio.id, bpm);
+        await GuitarDB.updateAudioBpm(sourceAudio.id, result.bpm);
         await reloadData();
       }
       renderDraftAudio();
-      showToast(`Визначено темп: ~${bpm} BPM`);
+      showToast(`Визначено темп: ~${result.bpm} BPM`);
     } else {
-      showToast('Не вдалося чітко визначити BPM (потрібен довший ритмічний уривок)', 3400);
+      showToast(result.error || 'Не вдалося визначити BPM', 3600);
     }
   } finally {
     els.detectBpmBtn.disabled = false;
